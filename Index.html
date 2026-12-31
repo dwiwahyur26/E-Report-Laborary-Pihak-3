@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div id="toast" role="status"></div>
+
+  <div id="auth">
+    <div class="hero"><h1>E-Lab Report</h1><p>Laporan Pengujian Pihak Ketiga</p></div>
+    <form class="card" id="fLogin">
+      <h2>Masuk</h2>
+      <label>NIP<input type="text" name="nip" inputmode="numeric" required></label>
+      <label>Password<input type="password" name="password" required></label>
+      <div class="row">
+        <button>Masuk</button>
+        <button type="button" class="ghost" data-eye>Lihat password</button>
+        <button type="button" class="ghost" data-auth="fRegister">Daftar Penguji</button>
+      </div>
+      <div class="row" id="roleChoice" style="margin-top:12px"></div>
+    </form>
+    <form class="card" id="fRegister" hidden>
+      <h2>Daftar akun Penguji</h2>
+      <label>NIP<input type="text" name="nip" inputmode="numeric" required></label>
+      <label>Nama<input type="text" name="nama" required></label>
+      <label>Email kantor<input type="email" name="email" required></label>
+      <label>Password (min. 8)<input type="password" name="password" minlength="8" required></label>
+      <div class="row"><button>Daftar</button><button type="button" class="ghost" data-auth="fLogin">Kembali</button></div>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <aside>
+      <div class="brand" id="brand"></div>
+      <input type="search" id="search" placeholder="Cari menu..." aria-label="Cari menu">
+      <nav id="menu"></nav>
+      <button class="ghost" id="logout"></button>
+    </aside>
+    <div class="content">
+      <header>
+        <button class="ghost icon" id="toggle" aria-label="Lipat menu"></button>
+        <div class="who"><div class="txt"><strong id="userName"></strong><small id="userRole"></small></div></div>
+        <button class="ghost icon" id="theme" aria-label="Ganti tema"></button>
+        <button class="ghost icon" id="bell" aria-label="Notifikasi"></button>
+        <div class="avatar" id="avatar"></div>
+      </header>
+      <main id="view"></main>
+    </div>
+  </div>
+
+  <?!= include('Views'); ?>
+  <?!= include('AppScript'); ?>
+  <?!= include('Master'); ?>
+  <?!= include('Report'); ?>
+</body>
+</html>

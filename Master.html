@@ -1,0 +1,182 @@
+<script>
+  const f_ = (key, label, type, options) => ({ key, label, type: type || 'text', options });
+
+  // Jenis analisa baru (mis. GCMS): tambah satu blok di sini + satu nama di JENIS_ANALISA
+  const PARAMS = {
+    'HPLC': [f_('zat_diuji', 'Zat yang Diuji'), f_('laju_alir', 'Laju Alir (mL/menit)'), f_('pelarut', 'Pelarut'), f_('detektor', 'Detektor'), f_('kolom', 'Kolom'),
+      f_('tipe_fase_gerak', 'Tipe Fase Gerak', 'select', ['Isokratik', 'Gradient']), f_('fase_gerak', 'Fase Gerak (komposisi)'),
+      f_('gradient', 'Program Gradient', 'gradient'), f_('suhu', 'Suhu (Kamar / angka)'), f_('lambda', 'λ uji (nm)'),
+      f_('baku_id', 'Baku Pembanding', 'baku'), f_('volume_suntik', 'Volume Penyuntikan'), f_('faktor_pengenceran', 'Faktor Pengenceran')],
+    'Reaksi Warna': [f_('zat_diuji', 'Zat yang Diuji'), f_('pereaksi', 'Pereaksi'), f_('kontrol_positif', 'Pengamatan Kontrol Positif'), f_('kontrol_negatif', 'Pengamatan Kontrol Negatif')],
+    'KLT': [f_('zat_diuji', 'Zat yang Diuji'), f_('pelarut', 'Pelarut'), f_('fase_diam', 'Fase Diam'), f_('lempeng', 'Lempeng', 'select', ['Kaca', 'Alumunium']), f_('ukuran_lempeng', 'Ukuran Lempeng'),
+      f_('fase_gerak', 'Fase Gerak'), f_('teknik', 'Teknik Pengembangan', 'select', ['Menarik', 'Jenuh', 'Impregnasi']), f_('jarak_rambat', 'Jarak Rambat'),
+      f_('pengamatan', 'Pengamatan', 'checks', ['Cahaya Tampak', 'UV 254 nm', 'UV 366 nm']), f_('penampak_bercak', 'Penampak Bercak'),
+      f_('baku_id', 'Baku Pembanding', 'baku'), f_('volume_totol', 'Volume Penotolan'), f_('pengenceran', 'Pengenceran')]
+  };
+
+  const MASTERS = {
+    metode: {
+      title: 'Metode Analisa', key: 'metode_id', clone: true,
+      columns: [['nama_metode', 'Nama Metode'], ['jenis_analisa', 'Jenis'], ['pustaka_metode', 'Pustaka'], ['syarat', 'Syarat']],
+      fields: [f_('nama_metode', 'Nama Metode Analisa'), f_('jenis_analisa', 'Jenis Analisa', 'select', Object.keys(PARAMS)),
+        f_('pustaka_metode', 'Pustaka Metode'), f_('pustaka_persyaratan', 'Pustaka Persyaratan'), f_('syarat', 'Syarat'), f_('lod', 'LOD'), f_('loq', 'LOQ')]
+    },
+    instrument: {
+      title: 'Instrument', key: 'instrument_id',
+      columns: [['nama_alat', 'Nama Alat'], ['merk', 'Merk'], ['tipe_seri', 'Tipe/Seri']],
+      fields: [f_('nama_alat', 'Nama Alat'), f_('merk', 'Merk Alat'), f_('tipe_seri', 'Tipe/Seri')]
+    },
+    baku: {
+      title: 'Baku Pembanding', key: 'baku_id',
+      columns: [['nama_baku', 'Nama Baku'], ['no_kontrol', 'No Kontrol'], ['kadar', 'Kadar'], ['bobot_otomatis', 'Bobot'], ['tgl_pembuatan', 'Tgl Pembuatan']],
+      fields: [f_('nama_baku', 'Nama Baku Pembanding'), f_('no_kontrol', 'No Kontrol Baku'), f_('kemurnian', 'Kemurnian (%)'), f_('kadar', 'Kadar'), f_('susut_pengeringan', 'Susut Pengeringan / Kadar Air'),
+        f_('wadah_zat', 'Wadah + Zat'), f_('wadah_sisa', 'Wadah + Sisa'), f_('bobot_otomatis', 'Bobot (otomatis)', 'readonly'),
+        f_('penimbang', 'Nama Penimbang'), f_('tgl_pembuatan', 'Tanggal Pembuatan Baku', 'date')]
+    }
+  };
+
+  const Master = {
+    type: '', rows: [], bakuList: [], filter: '', pageNo: 0,
+
+    async open(type) {
+      $('#view').textContent = 'Memuat…';
+      const rows = await call('apiMasterList', token, type);
+      if (page !== type) return;
+      Object.assign(Master, { type, rows, filter: '', pageNo: 0 });
+      Master.list();
+    },
+
+    list() {
+      const cfg = MASTERS[Master.type];
+      $('#view').innerHTML = hero(cfg.title, 'Master data') +
+        '<div class="card"><div class="row" style="margin-bottom:12px"><button data-m="new">+ Tambah Baru</button>' +
+        '<input type="search" id="mSearch" placeholder="Cari..." aria-label="Cari data" style="flex:1;margin:0;min-width:160px"></div><div id="mTable"></div></div>';
+      $('#mSearch').oninput = (e) => { Master.filter = e.target.value.toLowerCase(); Master.pageNo = 0; Master.table(); };
+      Master.table();
+    },
+
+    table() {
+      const cfg = MASTERS[Master.type];
+      const first = cfg.columns[0][0];
+      const found = Master.rows
+        .filter((r) => cfg.columns.some((c) => String(r[c[0]]).toLowerCase().includes(Master.filter)))
+        .sort((a, b) => a[first].localeCompare(b[first]));
+      const pages = Math.max(1, Math.ceil(found.length / 10));
+      Master.pageNo = Math.min(Master.pageNo, pages - 1);
+      const btn = (act, id, label, cls) => '<button class="' + (cls || 'ghost') + '" data-m="' + act + '" data-id="' + esc(id) + '">' + label + '</button> ';
+      const rows = found.slice(Master.pageNo * 10, Master.pageNo * 10 + 10).map((r) => {
+        const id = r[cfg.key];
+        return '<tr>' + cfg.columns.map((c) => '<td>' + esc(r[c[0]]) + '</td>').join('') + '<td style="white-space:nowrap">' +
+          btn('edit', id, 'Edit') + (cfg.clone ? btn('clone', id, 'Clone') : '') + btn('delete', id, 'Hapus') + '</td></tr>';
+      }).join('');
+      $('#mTable').innerHTML = '<div class="scroll"><table><thead><tr>' + cfg.columns.map((c) => '<th>' + c[1] + '</th>').join('') + '<th>Aksi</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="' + (cfg.columns.length + 1) + '">Belum ada data.</td></tr>') + '</tbody></table></div>' +
+        '<div class="row" style="margin-top:12px"><button class="ghost" data-m="prev">‹</button><span>Halaman ' + (Master.pageNo + 1) + ' / ' + pages + ' · ' + found.length + ' data</span><button class="ghost" data-m="next">›</button></div>';
+    },
+
+    input(field, value) {
+      const v = value === undefined || value === null ? '' : value;
+      const attr = 'name="' + field.key + '"';
+      if (field.type === 'select' || field.type === 'baku') {
+        const options = field.type === 'baku'
+          ? Master.bakuList.map((b) => [b.baku_id, b.nama_baku + ' (' + b.no_kontrol + ')'])
+          : field.options.map((o) => [o, o]);
+        return '<label>' + field.label + '<select ' + attr + '><option value="">- pilih -</option>' +
+          options.map((o) => '<option value="' + esc(o[0]) + '"' + (o[0] === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
+      }
+      if (field.type === 'checks') {
+        return '<fieldset><legend>' + field.label + '</legend>' + field.options.map((o) => '<label><input type="checkbox" name="' + field.key + '" value="' + o + '"' +
+          ([].concat(v).includes(o) ? ' checked' : '') + '> ' + o + '</label>').join('') + '</fieldset>';
+      }
+      if (field.type === 'gradient') {
+        return '<fieldset class="wide" id="gradient"><legend>' + field.label + '</legend><div class="scroll"><table><thead><tr><th>Waktu (menit)</th><th>%A</th><th>%B</th><th>%C</th><th>%D</th><th></th></tr></thead><tbody id="gRows">' +
+          (Array.isArray(v) ? v : []).map(Master.gradientRow).join('') + '</tbody></table></div><button type="button" class="ghost" data-m="addrow">+ Baris</button></fieldset>';
+      }
+      return '<label>' + field.label + '<input type="' + (field.type === 'date' ? 'date' : 'text') + '" ' + attr + ' value="' + esc(v) + '"' +
+        (field.type === 'readonly' ? ' readonly' : '') + '></label>';
+    },
+
+    gradientRow(row) {
+      return '<tr>' + [0, 1, 2, 3, 4].map((i) => '<td><input type="text" data-g="' + i + '" value="' + esc((row && row[i]) || '') + '"></td>').join('') +
+        '<td><button type="button" class="ghost" data-m="delrow" aria-label="Hapus baris">×</button></td></tr>';
+    },
+
+    async form(record) {
+      if (Master.type === 'metode') Master.bakuList = await call('apiMasterList', token, 'baku');
+      if (page !== Master.type) return;
+      const cfg = MASTERS[Master.type];
+      $('#view').innerHTML = hero((record[cfg.key] ? 'Edit ' : 'Tambah ') + cfg.title, 'Isi data lalu simpan') +
+        '<form class="card" id="fMaster"><input type="hidden" name="' + cfg.key + '" value="' + esc(record[cfg.key] || '') + '">' +
+        '<div class="fields">' + cfg.fields.map((f) => Master.input(f, record[f.key])).join('') + '</div>' +
+        '<div id="params" class="fields"></div><div class="row"><button>Simpan</button><button type="button" class="ghost" data-m="back">Batal</button></div></form>';
+      if (Master.type === 'metode') {
+        let saved = {};
+        try { saved = JSON.parse(record.detail_params_json || '{}'); } catch (e) {}
+        const select = $('#fMaster').elements.jenis_analisa;
+        select.onchange = () => Master.params(select.value, saved);
+        Master.params(select.value, saved);
+      }
+    },
+
+    params(jenis, saved) {
+      $('#params').innerHTML = (PARAMS[jenis] || []).map((f) => Master.input(f, saved[f.key])).join('');
+      const tipe = $('#fMaster').elements.tipe_fase_gerak;
+      if (tipe) {
+        const toggle = () => ($('#gradient').hidden = tipe.value !== 'Gradient');
+        tipe.onchange = toggle;
+        toggle();
+      }
+    },
+
+    async save(form) {
+      const cfg = MASTERS[Master.type];
+      const value = (k) => (form.elements[k] ? form.elements[k].value : '');
+      const data = { [cfg.key]: value(cfg.key) };
+      cfg.fields.forEach((f) => (data[f.key] = value(f.key)));
+      if (Master.type === 'metode') {
+        const params = {};
+        (PARAMS[data.jenis_analisa] || []).forEach((f) => {
+          if (f.type === 'checks') params[f.key] = [...form.querySelectorAll('[name="' + f.key + '"]:checked')].map((c) => c.value);
+          else if (f.type === 'gradient') {
+            params[f.key] = value('tipe_fase_gerak') !== 'Gradient' ? [] : [...form.querySelectorAll('#gRows tr')]
+              .map((tr) => [...tr.querySelectorAll('input')].map((i) => i.value.trim()))
+              .filter((row) => row.some(Boolean));
+          } else params[f.key] = value(f.key);
+        });
+        data.detail_params_json = JSON.stringify(params);
+      }
+      const msg = await call('apiMasterSave', token, Master.type, data);
+      await Master.open(Master.type);
+      return msg;
+    }
+  };
+
+  FORMS.fMaster = (f) => Master.save(f);
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    const act = b.dataset.m;
+    const cfg = MASTERS[Master.type];
+    const record = Master.rows.find((r) => r[cfg.key] === b.dataset.id);
+    if (act === 'new') run(() => Master.form({}));
+    if (act === 'edit') run(() => Master.form(record));
+    // Clone: isi form dari data lama, tersimpan sebagai data baru setelah Simpan
+    if (act === 'clone') run(() => Master.form(Object.assign({}, record, { [cfg.key]: '', nama_metode: record.nama_metode + ' (salinan)' })));
+    if (act === 'delete' && confirm('Hapus data ini?')) run(async () => { const m = await call('apiMasterDelete', token, Master.type, b.dataset.id); await Master.open(Master.type); return m; });
+    if (act === 'back') Master.list();
+    if (act === 'prev') { Master.pageNo = Math.max(0, Master.pageNo - 1); Master.table(); }
+    if (act === 'next') { Master.pageNo++; Master.table(); }
+    if (act === 'addrow') $('#gRows').insertAdjacentHTML('beforeend', Master.gradientRow());
+    if (act === 'delrow') b.closest('tr').remove();
+  });
+
+  // Bobot tampil langsung saat diketik (server tetap hitung ulang)
+  document.addEventListener('input', (e) => {
+    if (!['wadah_zat', 'wadah_sisa'].includes(e.target.name)) return;
+    const el = e.target.form.elements;
+    const num = (k) => (el[k].value.trim() === '' ? NaN : Number(el[k].value.replace(',', '.')));
+    const bobot = num('wadah_zat') - num('wadah_sisa');
+    el.bobot_otomatis.value = bobot > 0 ? String(Number(bobot.toFixed(6))) : '';
+  });
+</script>

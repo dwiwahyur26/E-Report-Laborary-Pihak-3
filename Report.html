@@ -1,0 +1,226 @@
+<script>
+  const KESIMPULAN = ['MS', 'TMS', 'HPST'];
+  const HASIL = ['Positif', 'Negatif'];
+  const col = (key, label, options) => ({ key, label, options });
+
+  // Isian per jenis analisa. [kunci, label, pilihan]
+  const FORM = {
+    'HPLC': {
+      fields: [col('zat_diuji', 'Zat yang diuji'), col('instrument_id', 'Alat', 'instrument'), col('kondisi', 'Kondisi analisis', ['Sesuai prosedur', 'Adjustment']),
+        col('penyesuaian', 'Catatan penyesuaian'), col('suhu', 'Suhu (°C / Kamar)'), col('laju_alir', 'Laju alir (mL/menit)'), col('lambda', 'λ uji (nm)'),
+        col('similarity', 'Similarity sampel vs baku'), col('hasil_pengamatan', 'Identifikasi / hasil pengamatan', 'area')],
+      tables: [{ key: 'puncak', label: 'Data pengujian', addable: true, cols: [col('nama', 'Nama Zat', ['Baku Pembanding', 'Sampel', 'Spike']), col('bobot', 'Bobot (baku: mg, uji: g)'),
+        col('faktor', 'Faktor Pengenceran'), col('volume', 'Vol. Suntik (µL)'), col('rt', 'RT'), col('respon', 'Respon Puncak'), col('lambda', 'λ (nm)')] }],
+      uploads: [['baku', 'Kromatogram Baku (UKS)'], ['sampel', 'Kromatogram Sampel'], ['similarity', 'Similarity (UV Library)'], ['spike', 'Kromatogram Spike']]
+    },
+    'Reaksi Warna': {
+      fields: [col('zat_diuji', 'Zat yang diuji'), col('hasil_pengamatan', 'Hasil pengamatan', 'area')],
+      tables: [{ key: 'reaksi', label: 'Pengamatan', cols: [col('nama', 'Nama Zat'), col('pereaksi', 'Pereaksi'), col('pengamatan', 'Pengamatan'), col('hasil', 'Hasil', HASIL)] }],
+      uploads: [['reaksi', 'Foto plat reaksi warna']]
+    },
+    'KLT': {
+      fields: [col('zat_diuji', 'Zat yang diuji'), col('penyesuaian', 'Kondisi adjustment (kosongkan bila sesuai prosedur)'),
+        col('hasil_pengamatan', 'Hasil pengamatan', 'area'), col('hasil_uji', 'Hasil uji', 'area')],
+      tables: [{ key: 'rf', label: 'Data KLT', addable: true, cols: [col('nama', 'Nama Zat'), col('bobot', 'Bobot'), col('pengenceran', 'Pengenceran'), col('volume', 'Vol. Totol (µL)'),
+        col('rf1', 'Rf FG 1'), col('rf2', 'Rf FG 2'), col('rf3', 'Rf FG 3')] }],
+      uploads: [['klt', 'Foto kromatogram KLT']]
+    }
+  };
+
+  function defaultData(s) {
+    const p = s.params || {};
+    const b = s.baku || {};
+    const d = { zat_diuji: p.zat_diuji || '', kesimpulan: '' };
+    if (s.jenis_analisa === 'HPLC') {
+      Object.assign(d, { kondisi: 'Sesuai prosedur', suhu: p.suhu || '', laju_alir: p.laju_alir || '', lambda: p.lambda || '' });
+      const row = (nama, bobot) => ({ nama, bobot: bobot || '', faktor: nama === 'Baku Pembanding' ? '' : p.faktor_pengenceran || '', volume: p.volume_suntik || '' });
+      d.puncak = [row('Baku Pembanding', b.bobot_otomatis), row('Sampel'), row('Spike')];
+    }
+    if (s.jenis_analisa === 'Reaksi Warna') {
+      const row = (nama, pos) => ({ nama, pereaksi: p.pereaksi || '', pengamatan: (pos ? p.kontrol_positif : p.kontrol_negatif) || '', hasil: '' });
+      d.reaksi = [row('Baku Pembanding', true), row('Zat Uji', true), row('Kontrol Negatif', false), row('Spiked Sample', true)];
+    }
+    if (s.jenis_analisa === 'KLT') {
+      d.rf = [{ nama: 'Baku Pembanding', bobot: b.bobot_otomatis || '', volume: p.volume_totol || '', pengenceran: p.pengenceran || '' }]
+        .concat(['Sampel 1', 'Sampel 2', 'Spiked Sample'].map((nama) => ({ nama, volume: p.volume_totol || '', pengenceran: p.pengenceran || '' })));
+    }
+    return d;
+  }
+
+  // Perkecil gambar di browser supaya unggah cepat
+  function toJpeg(file) {
+    return new Promise((ok, fail) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 2200 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.9));
+      };
+      img.onerror = () => fail(new Error('File bukan gambar.'));
+      img.src = url;
+    });
+  }
+
+  const Report = {
+    state: null, methods: [], instruments: [], penyelia: [], previews: {}, busy: false,
+
+    async open() {
+      $('#view').textContent = 'Memuat…';
+      const [drafts, methods, instruments, penyelia] = await Promise.all([
+        call('apiDraftList', token), call('apiMasterList', token, 'metode'),
+        call('apiMasterList', token, 'instrument'), call('apiPenyeliaList', token)]);
+      if (page !== 'lembar') return;
+      Object.assign(Report, { methods, instruments, penyelia, state: null });
+      const rows = drafts.map((r) => '<tr><td>' + esc(r.kode_sampel) + '</td><td>' + esc(r.nama_contoh) + '</td><td><span class="badge amber">' + STATUS_UI[r.status][0] +
+        '</span></td><td>' + esc(r.catatan_revisi || '') + '</td><td><button class="ghost" data-r="edit" data-id="' + esc(r.report_id) + '">Lanjutkan</button></td></tr>').join('');
+      $('#view').innerHTML = hero('Lembar Pelaporan', 'Buat laporan baru atau lanjutkan draft') +
+        '<div class="card"><button data-r="new">+ Laporan Baru</button></div><div class="card"><h2>Draft dan revisi</h2><div class="scroll"><table><thead><tr><th>Kode Sampel</th><th>Nama Contoh</th><th>Status</th><th>Catatan</th><th>Aksi</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="5">Belum ada draft.</td></tr>') + '</tbody></table></div></div>';
+    },
+
+    control(f, value) {
+      const v = value || '';
+      const attr = 'data-k="' + f.key + '" aria-label="' + esc(f.label) + '"';
+      if (f.options === 'area') return '<textarea rows="2" ' + attr + '>' + esc(v) + '</textarea>';
+      if (f.options) {
+        const list = f.options === 'instrument'
+          ? Report.instruments.map((i) => [i.instrument_id, i.nama_alat + ' ' + i.merk + ' ' + i.tipe_seri])
+          : f.options.map((o) => [o, o]);
+        return '<select ' + attr + '><option value="">- pilih -</option>' + list.map((o) => '<option value="' + esc(o[0]) + '"' + (o[0] === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>';
+      }
+      return '<input type="text" ' + attr + ' value="' + esc(v) + '">';
+    },
+
+    row(table, data) {
+      return '<tr>' + table.cols.map((c) => '<td>' + Report.control(c, data[c.key]) + '</td>').join('') +
+        (table.addable ? '<td><button class="ghost" data-r="delrow" aria-label="Hapus baris">×</button></td>' : '') + '</tr>';
+    },
+
+    block(m, i) {
+      const s = m.snapshot;
+      const form = FORM[s.jenis_analisa];
+      const info = [s.pustaka_metode && 'Pustaka: ' + s.pustaka_metode, s.syarat && 'Syarat: ' + s.syarat,
+        s.baku && 'Baku: ' + s.baku.nama_baku + ' (NK ' + s.baku.no_kontrol + ')'].filter(Boolean).join(' · ');
+      return '<div class="card metode" data-i="' + i + '"><div class="row"><h2 style="flex:1;margin:0">' + (i + 1) + '. ' + esc(s.nama_metode) + ' (' + esc(s.jenis_analisa) + ')</h2>' +
+        '<button class="ghost" data-r="up" aria-label="Naikkan">↑</button><button class="ghost" data-r="down" aria-label="Turunkan">↓</button><button class="ghost" data-r="remove">Hapus</button></div>' +
+        '<p style="color:var(--muted)">' + esc(info) + '</p><div class="fields">' +
+        form.fields.map((f) => '<label>' + f.label + Report.control(f, m.data[f.key]) + '</label>').join('') + '</div>' +
+        form.tables.map((t) => '<h3>' + t.label + '</h3><div class="scroll"><table data-t="' + t.key + '"><thead><tr>' + t.cols.map((c) => '<th>' + c.label + '</th>').join('') +
+          (t.addable ? '<th></th>' : '') + '</tr></thead><tbody>' + (m.data[t.key] || []).map((r) => Report.row(t, r)).join('') + '</tbody></table></div>' +
+          (t.addable ? '<button class="ghost" data-r="addrow" data-table="' + t.key + '">+ Baris</button>' : '')).join('') +
+        '<h3>Lampiran gambar</h3><div class="fields">' + form.uploads.map(([key, label]) => {
+          const file = m.lampiran[key];
+          const src = file && Report.previews[file.id];
+          return '<div class="upload"><strong>' + label + '</strong><br><input type="file" accept="image/*" data-up="' + key + '" aria-label="' + label + '">' +
+            (file ? '<div class="row" style="margin-top:8px"><span class="badge green">Terunggah</span> ' + esc(file.name) +
+              (src ? '' : ' <button class="ghost" data-r="view" data-key="' + key + '">Lihat</button>') + '</div>' + (src ? '<img alt="' + label + '" src="' + src + '">' : '') : '') + '</div>';
+        }).join('') + '</div><label style="max-width:260px">Kesimpulan sampel' + Report.control(col('kesimpulan', 'Kesimpulan', KESIMPULAN), m.data.kesimpulan) + '</label></div>';
+    },
+
+    draw() {
+      const h = Report.state.header;
+      const input = (key, label, type) => '<label>' + label + '<input type="' + (type || 'text') + '" data-h="' + key + '" value="' + esc(h[key] || '') + '"></label>';
+      $('#view').innerHTML = hero(h.report_id ? 'Ubah Laporan' : 'Laporan Baru', h.catatan_revisi ? 'Catatan revisi: ' + h.catatan_revisi : 'Isi data sampel, tambah metode, lalu kirim') +
+        '<div class="card"><h2>Data sampel</h2><div class="fields">' + input('kode_sampel', 'Nomor Kode Sampel') + input('nama_contoh', 'Nama Contoh') + input('no_bets', 'No. Bets') +
+        input('tgl_mulai', 'Tanggal Mulai Uji', 'date') + input('tgl_lapor', 'Tanggal Pelaporan Uji', 'date') +
+        '<label>Penyelia<select data-h="penyelia_nip"><option value="">- pilih -</option>' + Report.penyelia.map((p) => '<option value="' + esc(p.nip) + '"' + (p.nip === h.penyelia_nip ? ' selected' : '') + '>' + esc(p.nama) + '</option>').join('') + '</select></label></div></div>' +
+        Report.state.metode.map(Report.block).join('') +
+        '<div class="card"><h2>Tambah metode</h2><div class="row"><select id="addMethod" style="max-width:360px;margin:0" aria-label="Pilih metode"><option value="">- pilih metode -</option>' +
+        Report.methods.map((m) => '<option value="' + esc(m.metode_id) + '">' + esc(m.nama_metode + ' (' + m.jenis_analisa + ')') + '</option>').join('') +
+        '</select><button class="ghost" data-r="add">+ Tambah</button></div></div>' +
+        '<div class="card row"><button class="ghost" data-r="draft">Simpan Draft</button><button data-r="send">Kirim ke Penyelia</button><button class="ghost" data-r="back">Kembali</button></div>';
+    },
+
+    // Baca isian layar ke state sebelum layar digambar ulang
+    collect() {
+      document.querySelectorAll('[data-h]').forEach((el) => (Report.state.header[el.dataset.h] = el.value));
+      document.querySelectorAll('.metode').forEach((box) => {
+        const m = Report.state.metode[box.dataset.i];
+        box.querySelectorAll('[data-k]').forEach((el) => { if (!el.closest('table[data-t]')) m.data[el.dataset.k] = el.value; });
+        box.querySelectorAll('table[data-t]').forEach((t) => {
+          m.data[t.dataset.t] = [...t.tBodies[0].rows].map((tr) => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map((el) => [el.dataset.k, el.value])));
+        });
+      });
+    },
+
+    // Data lokal metode dibuat dari master; server menyalin ulang dari master saat simpan
+    fromMaster(id) {
+      const m = Report.methods.find((x) => x.metode_id === id);
+      let params = {};
+      try { params = JSON.parse(m.detail_params_json || '{}'); } catch (e) {}
+      const snapshot = Object.assign({}, m, { params, baku: Report.bakuList.find((b) => b.baku_id === params.baku_id) || null });
+      return { detail_id: '', metode_id: id, snapshot, data: defaultData(snapshot), lampiran: {} };
+    },
+
+    async edit(id) {
+      Report.bakuList = await call('apiMasterList', token, 'baku');
+      Report.state = id ? await call('apiReportGet', token, id) : { header: {}, metode: [] };
+      if (page === 'lembar') Report.draw();
+    },
+
+    async save(send) {
+      Report.collect();
+      const res = await call('apiReportSave', token, Report.state, send);
+      if (send) await Report.open();
+      else await Report.edit(res.report_id);
+      return res.message;
+    },
+
+    act(b) {
+      const act = b.dataset.r;
+      if (act === 'new') return Report.edit('');
+      if (act === 'edit') return Report.edit(b.dataset.id);
+      if (act === 'back') return confirm('Perubahan yang belum disimpan akan hilang. Kembali?') ? Report.open() : null;
+      if (act === 'draft') return Report.save(false);
+      if (act === 'send') return confirm('Kirim ke Penyelia? Laporan tidak bisa diubah lagi.') ? Report.save(true) : null;
+      const box = b.closest('.metode');
+      const i = box ? Number(box.dataset.i) : -1;
+      const list = Report.state.metode;
+      if (act === 'view') return call('apiLampiran', token, Report.state.header.report_id, list[i].lampiran[b.dataset.key].id).then((src) => {
+        Report.collect(); Report.previews[list[i].lampiran[b.dataset.key].id] = src; Report.draw();
+      });
+      if (act === 'delrow') return b.closest('tr').remove();
+      if (act === 'addrow') {
+        const t = FORM[list[i].snapshot.jenis_analisa].tables.find((x) => x.key === b.dataset.table);
+        return box.querySelector('table[data-t="' + t.key + '"] tbody').insertAdjacentHTML('beforeend', Report.row(t, {}));
+      }
+      const chosen = act === 'add' ? $('#addMethod').value : '';
+      Report.collect();
+      if (act === 'add') { if (!chosen) return 'Pilih metode dulu.'; list.push(Report.fromMaster(chosen)); }
+      if (act === 'remove') { if (!confirm('Hapus metode ini dari laporan?')) return null; list.splice(i, 1); }
+      if (act === 'up' && i > 0) list.splice(i - 1, 0, list.splice(i, 1)[0]);
+      if (act === 'down' && i < list.length - 1) list.splice(i + 1, 0, list.splice(i, 1)[0]);
+      Report.draw();
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-r]');
+    if (!b || Report.busy) return;
+    Report.busy = true;
+    run(async () => Report.act(b)).finally(() => (Report.busy = false));
+  });
+
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el.dataset.up || !el.files[0]) return;
+    const i = Number(el.closest('.metode').dataset.i);
+    const key = el.dataset.up;
+    Report.busy = true;
+    run(async () => {
+      const src = await toJpeg(el.files[0]);
+      const file = await call('apiUploadLampiran', token, src.split(',')[1], key + '-' + Date.now() + '.jpg');
+      Report.collect();
+      Report.previews[file.id] = src;
+      Report.state.metode[i].lampiran[key] = file;
+      Report.draw();
+      return 'Gambar terunggah. Jangan lupa Simpan.';
+    }).finally(() => (Report.busy = false));
+  });
+</script>
