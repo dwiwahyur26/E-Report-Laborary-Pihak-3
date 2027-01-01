@@ -1,0 +1,203 @@
+<script>
+  const HEADER_LABEL = { kode_sampel: 'Nomor Kode Sampel', nama_contoh: 'Nama Contoh', no_bets: 'No. Bets', tgl_mulai: 'Tanggal Mulai Uji', tgl_lapor: 'Tanggal Pelaporan' };
+
+  const Verif = {
+    d: null, instruments: [], image: null, busy: false,
+
+    async open() {
+      $('#view').textContent = 'Memuat…';
+      $('#view').classList.remove('wide');
+      const list = await call('apiVerifList', token);
+      if (page !== 'verifikasi') return;
+      Object.assign(Verif, { d: null, image: null });
+      const rows = list.map((r) => '<tr><td>' + esc(r.kode_sampel) + '</td><td>' + esc(r.nama_contoh) + '</td><td>' + esc(r.penguji) + '</td><td>' + esc(r.tgl_lapor) +
+        '</td><td><button data-v="open" data-id="' + esc(r.report_id) + '">Periksa</button></td></tr>').join('');
+      $('#view').innerHTML = hero('Laporan Penguji', 'Laporan yang menunggu verifikasi Anda') +
+        '<div class="card"><div class="scroll"><table><thead><tr><th>Kode Sampel</th><th>Nama Contoh</th><th>Penguji</th><th>Tgl Lapor</th><th>Aksi</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="5">Tidak ada laporan menunggu.</td></tr>') + '</tbody></table></div></div>';
+    },
+
+    async load(id) {
+      const [d, instruments] = await Promise.all([call('apiVerifGet', token, id), call('apiMasterList', token, 'instrument')]);
+      if (page !== 'verifikasi') return;
+      Object.assign(Verif, { d, instruments, image: null });
+      Verif.draw();
+      const first = Verif.files()[0];
+      if (first) await Verif.show(first.i, first.key);
+    },
+
+    files() {
+      return Verif.d.metode.flatMap((m, i) => FORM[m.snapshot.jenis_analisa].uploads
+        .filter(([key]) => m.lampiran[key]).map(([key, label]) => ({ i, key, label: (i + 1) + '. ' + label })));
+    },
+
+    check(group, key, checked) {
+      return '<input type="checkbox" data-g="' + esc(group) + '" data-c="' + esc(key) + '"' + (checked[key] ? ' checked' : '') + ' aria-label="Sesuai">';
+    },
+
+    item(group, key, label, value, checked) {
+      return '<label class="vitem">' + Verif.check(group, key, checked) + '<span><small>' + esc(label) + '</small><b>' + esc(value) + '</b></span></label>';
+    },
+
+    text(field, value) {
+      if (field.key !== 'instrument_id') return value;
+      const i = Verif.instruments.find((x) => x.instrument_id === value);
+      return i ? [i.nama_alat, i.merk, i.tipe_seri].join(' ') : value;
+    },
+
+    section(m, i) {
+      const s = m.snapshot;
+      const form = FORM[s.jenis_analisa];
+      const fields = form.fields.concat([col('kesimpulan', 'Kesimpulan sampel')])
+        .filter((f) => m.kunci.includes('f:' + f.key))
+        .map((f) => Verif.item(m.detail_id, 'f:' + f.key, f.label, Verif.text(f, m.data[f.key]), m.centang)).join('');
+      const tables = form.tables.map((t) => '<h3>' + t.label + '</h3><div class="scroll"><table><thead><tr>' + t.cols.map((c) => '<th>' + c.label + '</th>').join('') + '</tr></thead><tbody>' +
+        (m.data[t.key] || []).map((row, r) => '<tr>' + t.cols.map((c) => {
+          const key = ['t', t.key, r, c.key].join(':');
+          return '<td>' + (m.kunci.includes(key)
+            ? '<label class="vcell">' + Verif.check(m.detail_id, key, m.centang) + esc(row[c.key]) + '</label>'
+            : esc(row[c.key] || '')) + '</td>';
+        }).join('') + '</tr>').join('') + '</tbody></table></div>').join('');
+      const files = form.uploads.map(([k, label]) => '<div class="row" style="margin-bottom:8px">' + (m.lampiran[k]
+        ? Verif.item(m.detail_id, 'l:' + k, 'Lampiran', label, m.centang) + '<button class="ghost" data-v="image" data-i="' + i + '" data-key="' + k + '">View Lampiran</button>'
+        : '<span class="badge gray">Belum diunggah</span> ' + esc(label)) + '</div>').join('');
+      const info = [s.pustaka_metode && 'Pustaka: ' + s.pustaka_metode, s.syarat && 'Syarat: ' + s.syarat,
+        s.baku && 'Baku: ' + s.baku.nama_baku + ' (NK ' + s.baku.no_kontrol + ')'].filter(Boolean).join(' · ');
+      return '<div class="card" data-sec="' + esc(m.detail_id) + '"><div class="row"><h2 style="flex:1;margin:0">' + (i + 1) + '. ' + esc(s.nama_metode) + ' (' + esc(s.jenis_analisa) + ')</h2>' +
+        '<button class="ghost" data-v="all">Centang semua bagian ini</button></div><p style="color:var(--muted)">' + esc(info) + '</p><div class="fields">' + fields + '</div>' + tables +
+        '<h3>Lampiran</h3>' + files + '</div>';
+    },
+
+    draw() {
+      const d = Verif.d;
+      const head = d.kunci.map((k) => Verif.item('header', k, HEADER_LABEL[k.slice(2)], d.header[k.slice(2)], d.centang)).join('');
+      $('#view').innerHTML = hero('Verifikasi ' + d.header.kode_sampel, 'Centang setiap nilai yang sudah sesuai') +
+        (Verif.files().length ? '' : '<div class="card"><div class="alert"><span class="badge amber">!</span>Laporan ini tidak punya lampiran gambar. Kembalikan ke Penguji bila lampiran wajib ada.</div></div>') +
+        '<div id="layout"><div><div class="card" data-sec="header"><h2>Data sampel</h2><div class="fields">' + head + '</div></div>' + d.metode.map(Verif.section).join('') +
+        '<div class="card"><h2>Keputusan</h2><p id="progress"></p>' +
+        '<div class="row"><button data-v="setuju">Setujui</button><button class="ghost" data-v="revisi">Rollback (Revisi)</button><button class="ghost" data-v="simpan">Simpan Centang</button><button class="ghost" data-v="back">Kembali</button></div></div></div>' +
+        '<div class="pane card" id="pane" hidden><div class="row" style="margin-bottom:8px"><strong id="paneTitle" style="flex:1"></strong>' +
+        '<button class="ghost" data-v="out" aria-label="Perkecil">−</button><button class="ghost" data-v="in" aria-label="Perbesar">+</button><button class="ghost" data-v="fit">Pas</button><button class="ghost" data-v="close">Tutup</button></div>' +
+        '<div class="tabs">' + Verif.files().map((f) => '<button class="ghost" data-v="image" data-i="' + f.i + '" data-key="' + f.key + '">' + esc(f.label) + '</button>').join('') + '</div>' +
+        '<div class="stage" id="stage"><img id="pic" alt="Lampiran" draggable="false"></div></div></div>';
+      Verif.stage();
+      Verif.count();
+    },
+
+    count() {
+      const all = document.querySelectorAll('[data-c]');
+      const done = document.querySelectorAll('[data-c]:checked');
+      $('#progress').textContent = done.length + ' dari ' + all.length + ' nilai sudah dicentang.';
+    },
+
+    marks() {
+      const out = {};
+      document.querySelectorAll('[data-c]').forEach((el) => {
+        (out[el.dataset.g] = out[el.dataset.g] || {})[el.dataset.c] = el.checked;
+      });
+      return out;
+    },
+
+    paint() {
+      const z = Verif.image;
+      $('#pic').style.transform = 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.scale + ')';
+    },
+
+    fit() {
+      const pic = $('#pic');
+      const box = $('#stage');
+      const scale = Math.min(box.clientWidth / pic.naturalWidth, box.clientHeight / pic.naturalHeight);
+      Verif.image = { scale, min: scale / 2, x: (box.clientWidth - pic.naturalWidth * scale) / 2, y: 0 };
+      Verif.paint();
+    },
+
+    // Zoom dengan titik (cx, cy) tetap di tempatnya
+    zoom(factor, cx, cy) {
+      const z = Verif.image;
+      const box = $('#stage');
+      const px = cx === undefined ? box.clientWidth / 2 : cx;
+      const py = cy === undefined ? box.clientHeight / 2 : cy;
+      const scale = Math.min(8, Math.max(z.min, z.scale * factor));
+      z.x = px - (px - z.x) * (scale / z.scale);
+      z.y = py - (py - z.y) * (scale / z.scale);
+      z.scale = scale;
+      Verif.paint();
+    },
+
+    stage() {
+      const box = $('#stage');
+      let last = null;
+      box.onpointerdown = (e) => { last = [e.clientX, e.clientY]; box.setPointerCapture(e.pointerId); };
+      box.onpointerup = box.onpointercancel = () => (last = null);
+      box.onpointermove = (e) => {
+        if (!last || !Verif.image) return;
+        Verif.image.x += e.clientX - last[0];
+        Verif.image.y += e.clientY - last[1];
+        last = [e.clientX, e.clientY];
+        Verif.paint();
+      };
+      box.onwheel = (e) => {
+        if (!Verif.image) return;
+        e.preventDefault();
+        const r = box.getBoundingClientRect();
+        Verif.zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+      };
+    },
+
+    async show(i, key) {
+      const m = Verif.d.metode[i];
+      const src = await call('apiLampiran', token, Verif.d.header.report_id, m.lampiran[key].id);
+      if (page !== 'verifikasi') return;
+      $('#view').classList.add('wide');
+      $('#layout').className = 'split';
+      $('#pane').hidden = false;
+      $('#paneTitle').textContent = FORM[m.snapshot.jenis_analisa].uploads.find((u) => u[0] === key)[1];
+      document.querySelectorAll('.tabs button').forEach((t) => t.classList.toggle('ghost', !(Number(t.dataset.i) === i && t.dataset.key === key)));
+      $('#pic').onload = Verif.fit;
+      $('#pic').src = src;
+    },
+
+    async act(b) {
+      const act = b.dataset.v;
+      if (act === 'open') return Verif.load(b.dataset.id);
+      if (act === 'back') return Verif.open();
+      if (act === 'image') return Verif.show(Number(b.dataset.i), b.dataset.key);
+      if (act === 'all') { b.closest('[data-sec]').querySelectorAll('[data-c]').forEach((c) => (c.checked = true)); return Verif.count(); }
+      if (act === 'close') { $('#pane').hidden = true; $('#layout').className = ''; $('#view').classList.remove('wide'); Verif.image = null; return; }
+      if (act === 'in' || act === 'out') return Verif.image && Verif.zoom(act === 'in' ? 1.3 : 1 / 1.3);
+      if (act === 'fit') return Verif.image && Verif.fit();
+      let note = '';
+      const belum = document.querySelectorAll('[data-c]:not(:checked)').length;
+      if (act === 'setuju' && belum) return 'Masih ada ' + belum + ' nilai belum dicentang.';
+      if (act === 'setuju' && !(await ask('Setujui laporan?', 'Status menjadi Selesai dan tidak bisa diubah.', 'Setujui'))) return null;
+      if (act === 'revisi') {
+        note = await ask('Kembalikan ke Penguji?', 'Penguji akan memperbaiki lalu mengirim ulang.', 'Kembalikan', { danger: true, note: 'Catatan revisi' });
+        if (!note) return null;
+      }
+      const h = Verif.d.header;
+      // Server butuh beberapa detik: tampilkan tanda proses dan kunci tombol keputusan
+      const tombol = [...document.querySelectorAll('[data-v="setuju"], [data-v="revisi"], [data-v="simpan"], [data-v="back"]')];
+      const label = b.textContent;
+      tombol.forEach((t) => (t.disabled = true));
+      b.textContent = 'Menyimpan…';
+      toast('Menyimpan… tunggu, jangan klik lagi.', true);
+      try {
+        const msg = await call('apiVerifSubmit', token, h.report_id, Verif.marks(), act, note, h.updated_at);
+        if (act !== 'simpan') { await Verif.open(); refreshBell(); }
+        return msg;
+      } finally {
+        tombol.forEach((t) => (t.disabled = false));
+        b.textContent = label;
+      }
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b || Verif.busy) return;
+    Verif.busy = true;
+    run(async () => Verif.act(b)).finally(() => (Verif.busy = false));
+  });
+
+  document.addEventListener('change', (e) => { if (e.target.dataset.c) Verif.count(); });
+</script>

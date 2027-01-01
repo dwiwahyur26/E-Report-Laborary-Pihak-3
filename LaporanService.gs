@@ -1,6 +1,7 @@
 /** LaporanService.gs — Lembar Pelaporan: draft, kirim, lampiran */
 
 const KATEGORI_LAMPIRAN = ['baku', 'sampel', 'spike', 'similarity', 'reaksi', 'klt'];
+const LAMPIRAN_WAJIB = { 'HPLC': ['baku', 'sampel', 'similarity', 'spike'], 'Reaksi Warna': ['reaksi'], 'KLT': ['klt'] };
 
 function isPenulis_() { return [ROLES.PENGUJI]; }
 
@@ -11,7 +12,10 @@ function getReport_(id) {
 }
 
 function bolehLihat_(s, report) {
-  return s.role === ROLES.ADMIN || report.penguji_nip === s.user.nip || report.penyelia_nip === s.user.nip;
+  if (s.role === ROLES.ADMIN || report.penguji_nip === s.user.nip) return true;
+  // Penyelia memantau semua laporan yang sudah dikirim, draft tetap milik Penguji
+  if (s.role === ROLES.PENYELIA) return report.status !== STATUS.DRAFT;
+  return false;
 }
 
 function getDetails_(reportId) {
@@ -115,6 +119,8 @@ function apiReportSave(token, payload, kirim) {
       const prev = old.filter(function (d) { return d.detail_id === m.detail_id; })[0];
       const snapshot = prev ? JSON.parse(prev.metode_snapshot_json) : snapshotMetode_(m.metode_id);
       const lampiran = cekLampiran_(m.lampiran || {}, prev, s.user.nip);
+      const kurang = (LAMPIRAN_WAJIB[snapshot.jenis_analisa] || []).filter(function (k) { return !lampiran[k]; });
+      if (kirim && kurang.length) throw new Error('Lampiran metode ke-' + (i + 1) + ' belum lengkap: ' + kurang.join(', '));
       const data = JSON.stringify(m.data || {});
       if (data.length > 45000) throw new Error('Isian metode terlalu panjang.');
       return {
@@ -127,7 +133,11 @@ function apiReportSave(token, payload, kirim) {
 
     record.status = kirim ? STATUS.DIAJUKAN : status;
     record.updated_at = new Date().toISOString();
-    if (kirim) record.tgl_submit = record.updated_at;
+    if (kirim) {
+      record.tgl_submit = record.updated_at;
+      record.catatan_revisi = '';
+    }
+    record.checklist_json = '{}'; // isi berubah, verifikasi diulang
     if (h.report_id) {
       SheetRepo.update('Laporan_Header', 'report_id', reportId, record);
     } else {
@@ -178,4 +188,24 @@ function apiLampiran(token, reportId, fileId) {
   if (!bolehLihat_(s, report) || !ada) throw new Error('Anda tidak punya akses.');
   const blob = DriveApp.getFileById(fileId).getBlob();
   return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
+}
+
+function apiHistory(token) {
+  const s = requireSession_(token);
+  const nama = {};
+  SheetRepo.findAll('Users').forEach(function (u) { nama[u.nip] = u.nama; });
+  return SheetRepo.findAll('Laporan_Header')
+    .filter(function (r) { return bolehLihat_(s, r); })
+    .reverse()
+    .map(function (r) {
+      const milikSaya = r.penguji_nip === s.user.nip;
+      return {
+        report_id: r.report_id, kode_sampel: r.kode_sampel, nama_contoh: r.nama_contoh, status: r.status,
+        tanggal: r.tgl_mulai || String(r.updated_at).slice(0, 10), catatan: r.catatan_revisi,
+        penguji: nama[r.penguji_nip] || r.penguji_nip, penyelia: nama[r.penyelia_nip] || '-',
+        milikSaya: milikSaya,
+        bisaPeriksa: r.status === STATUS.DIAJUKAN && !milikSaya && s.role !== ROLES.PENGUJI &&
+          (s.role === ROLES.ADMIN || r.penyelia_nip === s.user.nip)
+      };
+    });
 }

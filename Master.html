@@ -9,7 +9,7 @@
       f_('baku_id', 'Baku Pembanding', 'baku'), f_('volume_suntik', 'Volume Penyuntikan'), f_('faktor_pengenceran', 'Faktor Pengenceran')],
     'Reaksi Warna': [f_('zat_diuji', 'Zat yang Diuji'), f_('pereaksi', 'Pereaksi'), f_('kontrol_positif', 'Pengamatan Kontrol Positif'), f_('kontrol_negatif', 'Pengamatan Kontrol Negatif')],
     'KLT': [f_('zat_diuji', 'Zat yang Diuji'), f_('pelarut', 'Pelarut'), f_('fase_diam', 'Fase Diam'), f_('lempeng', 'Lempeng', 'select', ['Kaca', 'Alumunium']), f_('ukuran_lempeng', 'Ukuran Lempeng'),
-      f_('fase_gerak', 'Fase Gerak'), f_('teknik', 'Teknik Pengembangan', 'select', ['Menarik', 'Jenuh', 'Impregnasi']), f_('jarak_rambat', 'Jarak Rambat'),
+      f_('fase_gerak', 'Fase Gerak'), f_('teknik', 'Teknik Pengembangan', 'select', ['Menaik', 'Jenuh', 'Impregnasi']), f_('jarak_rambat', 'Jarak Rambat'),
       f_('pengamatan', 'Pengamatan', 'checks', ['Cahaya Tampak', 'UV 254 nm', 'UV 366 nm']), f_('penampak_bercak', 'Penampak Bercak'),
       f_('baku_id', 'Baku Pembanding', 'baku'), f_('volume_totol', 'Volume Penotolan'), f_('pengenceran', 'Pengenceran')]
   };
@@ -163,7 +163,7 @@
     if (act === 'edit') run(() => Master.form(record));
     // Clone: isi form dari data lama, tersimpan sebagai data baru setelah Simpan
     if (act === 'clone') run(() => Master.form(Object.assign({}, record, { [cfg.key]: '', nama_metode: record.nama_metode + ' (salinan)' })));
-    if (act === 'delete' && confirm('Hapus data ini?')) run(async () => { const m = await call('apiMasterDelete', token, Master.type, b.dataset.id); await Master.open(Master.type); return m; });
+    if (act === 'delete') run(async () => { if (!(await ask('Hapus data?', 'Data disembunyikan dari daftar. Laporan lama tetap aman.', 'Hapus', { danger: true }))) return; const m = await call('apiMasterDelete', token, Master.type, b.dataset.id); await Master.open(Master.type); return m; });
     if (act === 'back') Master.list();
     if (act === 'prev') { Master.pageNo = Math.max(0, Master.pageNo - 1); Master.table(); }
     if (act === 'next') { Master.pageNo++; Master.table(); }

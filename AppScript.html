@@ -1,178 +1,257 @@
 <script>
-  const $ = (s) => document.querySelector(s);
-  const store = {
-    get(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } },
-    set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
-  };
-  let token = store.get('token');
-  let me = null;
-  let page = 'beranda';
-  let toastTimer;
-
-  const call = (fn, ...args) => new Promise((ok, fail) =>
-    google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args));
-
-  function toast(text, keep) {
-    clearTimeout(toastTimer);
-    $('#toast').textContent = text;
-    if (!keep) toastTimer = setTimeout(() => ($('#toast').textContent = ''), 4000);
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+};
+let token = store.get('token');
+let me = null;
+let page = 'beranda';
+let toastTimer;
+const call = (fn, ...args) => new Promise((ok, fail) =>
+  google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args));
+function toast(text, keep) {
+  clearTimeout(toastTimer);
+  $('#toast').textContent = text;
+  if (!keep) toastTimer = setTimeout(() => ($('#toast').textContent = ''), 4000);
+}
+async function run(job) {
+  toast('Memproses…', true);
+  try {
+    const text = await job();
+    toast(typeof text === 'string' ? text : '');
+  } catch (e) {
+    if (e.message.includes('SESI_HABIS')) { leave(); toast('Sesi habis. Masuk lagi.'); }
+    else toast(e.message);
   }
+}
+// Pengganti confirm() bawaan browser. opts.note = kotak catatan wajib diisi.
+function ask(title, text, okLabel, opts = {}) {
+  return new Promise((done) => {
+    toast('');
+    const d = document.createElement('dialog');
+    d.className = 'ask';
+    d.innerHTML = '<div class="ask-icon ' + (opts.danger ? 'danger' : '') + '">' + icon(opts.danger ? 'help' : 'check') + '</div>' +
+      '<h2>' + esc(title) + '</h2><p>' + esc(text) + '</p>' +
+      (opts.note ? '<label>' + esc(opts.note) + '<textarea rows="3"></textarea></label><small class="ask-error"></small>' : '') +
+      '<div class="ask-actions"><button type="button" class="ghost">Batal</button><button type="button" class="' + (opts.danger ? 'danger' : '') + '">' + esc(okLabel) + '</button></div>';
+    const [cancel, ok] = d.querySelectorAll('button');
+    const close = (value) => { d.close(); d.remove(); done(value); };
+    cancel.onclick = () => close(false);
+    d.oncancel = (e) => { e.preventDefault(); close(false); };
+    ok.onclick = () => {
+      if (!opts.note) return close(true);
+      const value = d.querySelector('textarea').value.trim();
+      if (!value) { d.querySelector('.ask-error').textContent = 'Catatan wajib diisi.'; return; }
+      close(value);
+    };
+    if (opts.note) d.querySelector('textarea').oninput = () => (d.querySelector('.ask-error').textContent = '');
+    document.body.append(d);
+    d.showModal();
+  });
+}
+function leave() {
+  token = ''; me = null; store.set('token', '');
+  $('#app').hidden = true; $('#auth').hidden = false;
+  $('#view').textContent = '';
+}
+function enter(session) {
+  token = session.token; me = session; store.set('token', token);
+  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#userName').textContent = me.user.nama;
+  $('#userRole').textContent = me.role + ' · ' + me.user.nip;
+  $('#avatar').textContent = me.user.nama.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  drawMenu('');
+  return go('beranda');
+}
+function drawMenu(filter) {
+  let last = '';
+  $('#menu').innerHTML = MENU
+    .filter((m) => m.roles.includes(me.role) && m.label.toLowerCase().includes(filter.toLowerCase()))
+    .map((m) => {
+      const head = m.group !== last ? '<div class="group">' + (last = m.group) + '</div>' : '';
+      return head + '<button class="nav' + (m.id === page ? ' active' : '') + '" data-go="' + m.id + '" title="' + m.label + '">' + icon(m.icon) + '<span>' + m.label + '</span></button>';
+    }).join('');
+}
+function setBell(n) {
+  $('#bell').innerHTML = icon('bell') + (n ? '<span class="dot">' + Number(n) + '</span>' : '');
+}
+let waiting = 0;
 
-  async function run(job) {
-    toast('Memproses…', true);
-    try {
-      const text = await job();
-      toast(typeof text === 'string' ? text : '');
-    } catch (e) {
-      if (e.message.includes('SESI_HABIS')) { leave(); toast('Sesi habis. Masuk lagi.'); }
-      else toast(e.message);
-    }
+// Lonceng: jumlah tugas yang menunggu, diperbarui setelah setiap keputusan
+function applyBell(data) {
+  waiting = me.role === 'penguji' ? data.count.REVISI : data.count.DIAJUKAN;
+  setBell(waiting + (data.pendingUsers || 0));
+}
+async function refreshBell() {
+  try { applyBell(await call('apiDashboard', token)); } catch (e) {}
+}
+async function go(id) {
+  const item = MENU.find((m) => m.id === id && m.roles.includes(me.role));
+  if (!item) return;
+  page = id;
+  drawMenu($('#search').value);
+  $('#app').classList.remove('open');
+  const view = $('#view');
+  view.classList.remove('wide');
+  if (id === 'beranda') {
+    view.textContent = 'Memuat…';
+    const data = await call('apiDashboard', token);
+    if (page !== id) return;
+    data.role = me.role;
+    view.innerHTML = Views.beranda(data, me.user);
+    applyBell(data);
+  } else if (id === 'lembar') {
+    await Report.open();
+  } else if (id === 'riwayat') {
+    await Riwayat.open();
+  } else if (id === 'verifikasi') {
+    await Verif.open();
+  } else if (MASTERS[id]) {
+    await Master.open(id);
+  } else {
+    view.innerHTML = Views[id] ? Views[id]() : Views.soon(item.label);
+    if (id === 'persetujuan') await loadPending();
+    if (id === 'manajemen_user') await loadUsers();
   }
-
-  function leave() {
-    token = ''; me = null; store.set('token', '');
-    $('#app').hidden = true; $('#auth').hidden = false;
-    $('#view').textContent = '';
+}
+async function loadPending() {
+  const list = await call('apiListPending', token);
+  const box = $('#pending');
+  if (!box) return;
+  box.innerHTML = list.length
+    ? '<div class="scroll"><table><thead><tr><th>Nama</th><th>NIP</th><th>Email</th><th>Aksi</th></tr></thead><tbody>' +
+    list.map((u) => '<tr><td>' + esc(u.nama) + '</td><td>' + esc(u.nip) + '</td><td>' + esc(u.email) + '</td><td style="white-space:nowrap"><button data-decide="1" data-nip="' +
+      esc(u.nip) + '">Setujui</button><button class="ghost" data-decide="0" data-nip="' + esc(u.nip) + '">Tolak</button></td></tr>').join('') + '</tbody></table></div>'
+    : 'Tidak ada akun menunggu.';
+}
+/* ---------- Manajemen User (Admin) ---------- */
+async function loadUsers() {
+  const list = await call('apiListUsers', token);
+  const box = $('#userTable');
+  if (!box) return;
+  if (!list.length) { box.textContent = 'Belum ada user.'; return; }
+  const rows = list.map((u) =>
+    '<tr><td>' + esc(u.nama) + '</td><td>' + esc(u.nip) + '</td><td>' + esc(u.roles.join(', ')) + '</td>' +
+    '<td><span class="badge ' + (u.status === 'AKTIF' ? 'green' : u.status === 'MENUNGGU' ? 'amber' : 'gray') + '">' + u.status + '</span></td>' +
+    '<td style="white-space:nowrap"><button class="ghost" data-act="role" data-nip="' + esc(u.nip) + '">Ubah Role</button> ' +
+    '<button class="ghost" data-act="reset" data-nip="' + esc(u.nip) + '">Reset Pass</button></td></tr>').join('');
+  box.innerHTML = '<div class="scroll"><table><thead><tr><th>Nama</th><th>NIP</th><th>Role</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+function openModal(title, html) {
+  $('#modalContent').innerHTML = '<h2 style="margin-top:0">' + esc(title) + '</h2>' + html +
+    '<div class="row" style="margin-top:16px"><button id="btnModalSave">Simpan</button><button class="ghost" id="btnModalClose">Batal</button></div>';
+  $('#modalOverlay').style.display = 'grid';
+  $('#btnModalClose').onclick = () => { $('#modalOverlay').style.display = 'none'; };
+}
+async function login(role) {
+  const f = $('#fLogin');
+  const res = await call('apiLogin', f.nip.value, f.password.value, role || '');
+  const choice = $('#roleChoice');
+  choice.textContent = '';
+  if (res.chooseRole) {
+    res.chooseRole.forEach((r) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Masuk sebagai ' + r;
+      b.onclick = () => run(() => login(r));
+      choice.append(b);
+    });
+    return 'Pilih role.';
   }
-
-  function enter(session) {
-    token = session.token; me = session; store.set('token', token);
-    $('#auth').hidden = true; $('#app').hidden = false;
-    $('#userName').textContent = me.user.nama;
-    $('#userRole').textContent = me.role + ' · ' + me.user.nip;
-    $('#avatar').textContent = me.user.nama.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-    drawMenu('');
-    return go('beranda');
+  f.reset();
+  await enter(res);
+}
+const FORMS = {
+  fLogin: () => login(''),
+  fRegister: async (f) => {
+    const msg = await call('apiRegister', Object.fromEntries(new FormData(f)));
+    f.reset(); showAuth('fLogin'); return msg;
+  },
+  fPenyelia: async (f) => {
+    const msg = await call('apiAdminAddPenyelia', token, Object.fromEntries(new FormData(f)), f.alsoPenguji.checked);
+    f.reset(); return msg;
+  },
+  fPassword: async (f) => {
+    const msg = await call('apiChangePassword', token, f.lama.value, f.baru.value);
+    f.reset(); return msg;
   }
-
-  function drawMenu(filter) {
-    let last = '';
-    $('#menu').innerHTML = MENU
-      .filter((m) => m.roles.includes(me.role) && m.label.toLowerCase().includes(filter.toLowerCase()))
-      .map((m) => {
-        const head = m.group !== last ? '<div class="group">' + (last = m.group) + '</div>' : '';
-        return head + '<button class="nav' + (m.id === page ? ' active' : '') + '" data-go="' + m.id + '" title="' + m.label + '">' + icon(m.icon) + '<span>' + m.label + '</span></button>';
-      }).join('');
+};
+function showAuth(id) {
+  ['fLogin', 'fRegister'].forEach((x) => ($('#' + x).hidden = x !== id));
+}
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const button = f.querySelector('button:not([type=button])');
+  if (button.disabled) return;
+  button.disabled = true;
+  run(() => FORMS[f.id](f)).finally(() => (button.disabled = false));
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.go) run(() => go(b.dataset.go));
+  if (b.dataset.auth) showAuth(b.dataset.auth);
+  if (b.dataset.decide) {
+    b.disabled = true;
+    run(async () => { await call('apiDecideUser', token, b.dataset.nip, b.dataset.decide === '1'); await loadPending(); });
   }
-
-  function setBell(n) {
-    $('#bell').innerHTML = icon('bell') + (n ? '<span class="dot">' + Number(n) + '</span>' : '');
-  }
-
-  async function go(id) {
-    const item = MENU.find((m) => m.id === id && m.roles.includes(me.role));
-    if (!item) return;
-    page = id;
-    drawMenu($('#search').value);
-    $('#app').classList.remove('open');
-    const view = $('#view');
-
-    if (id === 'beranda') {
-      view.textContent = 'Memuat…';
-      const data = await call('apiDashboard', token);
-      if (page !== id) return;
-      data.role = me.role;
-      view.innerHTML = Views.beranda(data, me.user);
-      setBell((me.role === 'penguji' ? data.count.REVISI : data.count.DIAJUKAN) + data.pendingUsers);
-    } else if (id === 'lembar') {
-      await Report.open();
-    } else if (MASTERS[id]) {
-      await Master.open(id);
-    } else {
-      view.innerHTML = Views[id] ? Views[id]() : Views.soon(item.label);
-      if (id === 'persetujuan') await loadPending();
-    }
-  }
-
-  async function loadPending() {
-    const list = await call('apiListPending', token);
-    const box = $('#pending');
-    if (!box) return;
-    box.innerHTML = list.length
-      ? '<div class="scroll"><table><thead><tr><th>Nama</th><th>NIP</th><th>Email</th><th>Aksi</th></tr></thead><tbody>' +
-        list.map((u) => '<tr><td>' + esc(u.nama) + '</td><td>' + esc(u.nip) + '</td><td>' + esc(u.email) + '</td><td style="white-space:nowrap"><button data-decide="1" data-nip="' +
-          esc(u.nip) + '">Setujui</button><button class="ghost" data-decide="0" data-nip="' + esc(u.nip) + '">Tolak</button></td></tr>').join('') + '</tbody></table></div>'
-      : 'Tidak ada akun menunggu.';
-  }
-
-  async function login(role) {
-    const f = $('#fLogin');
-    const res = await call('apiLogin', f.nip.value, f.password.value, role || '');
-    const choice = $('#roleChoice');
-    choice.textContent = '';
-    if (res.chooseRole) {
-      res.chooseRole.forEach((r) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = 'Masuk sebagai ' + r;
-        b.onclick = () => run(() => login(r));
-        choice.append(b);
+});
+/* Klik aksi Manajemen User */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  const nip = b.dataset.nip;
+  if (act === 'role') {
+    run(async () => {
+      const list = await call('apiListUsers', token);
+      const u = list.find((x) => x.nip === nip);
+      if (!u) return;
+      const cb = ['penguji', 'penyelia', 'admin'].map((r) =>
+        '<label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" value="' + r + '"' +
+        (u.roles.indexOf(r) !== -1 ? ' checked' : '') + '> ' + r.toUpperCase() + '</label>').join('');
+      openModal('Ubah Role: ' + u.nama, '<div id="fRole">' + cb + '</div>');
+      $('#btnModalSave').onclick = () => run(async () => {
+        const roles = [...document.querySelectorAll('#fRole input:checked')].map((c) => c.value);
+        if (!roles.length) return 'Pilih minimal 1 role.';
+        const m = await call('apiUpdateUserRole', token, nip, roles);
+        $('#modalOverlay').style.display = 'none';
+        await loadUsers();
+        return m;
       });
-      return 'Pilih role.';
-    }
-    f.reset();
-    await enter(res);
+    });
   }
-
-  const FORMS = {
-    fLogin: () => login(''),
-    fRegister: async (f) => {
-      const msg = await call('apiRegister', Object.fromEntries(new FormData(f)));
-      f.reset(); showAuth('fLogin'); return msg;
-    },
-    fPenyelia: async (f) => {
-      const msg = await call('apiAdminAddPenyelia', token, Object.fromEntries(new FormData(f)), f.alsoPenguji.checked);
-      f.reset(); return msg;
-    },
-    fPassword: async (f) => {
-      const msg = await call('apiChangePassword', token, f.lama.value, f.baru.value);
-      f.reset(); return msg;
-    }
-  };
-
-  function showAuth(id) {
-    ['fLogin', 'fRegister'].forEach((x) => ($('#' + x).hidden = x !== id));
+  if (act === 'reset') {
+    openModal('Reset Password', '<label>Password baru (min. 8)<input type="password" id="newPass" minlength="8"></label>');
+    $('#btnModalSave').onclick = () => run(async () => {
+      const p = $('#newPass').value;
+      if (p.length < 8) return 'Password minimal 8 karakter.';
+      const m = await call('apiResetPassword', token, nip, p);
+      $('#modalOverlay').style.display = 'none';
+      return m;
+    });
   }
-
-  document.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const button = f.querySelector('button:not([type=button])');
-    if (button.disabled) return;
-    button.disabled = true;
-    run(() => FORMS[f.id](f)).finally(() => (button.disabled = false));
-  });
-
-  document.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.go) run(() => go(b.dataset.go));
-    if (b.dataset.auth) showAuth(b.dataset.auth);
-    if (b.dataset.decide) {
-      b.disabled = true;
-      run(async () => { await call('apiDecideUser', token, b.dataset.nip, b.dataset.decide === '1'); await loadPending(); });
-    }
-  });
-
-  $('#brand').innerHTML = icon('flask') + '<span>E-Lab Report</span>';
-  $('#logout').innerHTML = icon('out') + '<span>Keluar</span>';
-  $('#toggle').innerHTML = icon('menu');
-  $('#theme').innerHTML = icon('moon');
-  setBell(0);
-  $('#toggle').onclick = () => $('#app').classList.toggle(matchMedia('(max-width:760px)').matches ? 'open' : 'collapsed');
-  $('#theme').onclick = () => {
-    const dark = document.documentElement.dataset.theme !== 'dark';
-    document.documentElement.dataset.theme = dark ? 'dark' : '';
-    store.set('theme', dark ? 'dark' : '');
-  };
-  document.documentElement.dataset.theme = store.get('theme');
-  $('#bell').onclick = () => run(() => go(me.role === 'penguji' ? 'riwayat' : 'persetujuan'));
-  $('#search').oninput = (e) => drawMenu(e.target.value);
-  $('[data-eye]').onclick = () => {
-    const p = $('#fLogin').password;
-    p.type = p.type === 'password' ? 'text' : 'password';
-  };
-  $('#logout').onclick = () => run(async () => { await call('apiLogout', token); leave(); });
-
-  if (token) run(async () => enter(await call('apiMe', token)));
+});
+$('#brand').innerHTML = icon('flask') + '<span>E-Lab Report</span>';
+$('#logout').innerHTML = icon('out') + '<span>Keluar</span>';
+$('#toggle').innerHTML = icon('menu');
+$('#theme').innerHTML = icon('moon');
+setBell(0);
+$('#toggle').onclick = () => $('#app').classList.toggle(matchMedia('(max-width:760px)').matches ? 'open' : 'collapsed');
+$('#theme').onclick = () => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : '';
+  store.set('theme', dark ? 'dark' : '');
+};
+document.documentElement.dataset.theme = store.get('theme');
+$('#bell').onclick = () => run(() => go(me.role === 'penguji' ? 'riwayat' : waiting ? 'verifikasi' : 'persetujuan'));
+$('#search').oninput = (e) => drawMenu(e.target.value);
+$('[data-eye]').onclick = () => {
+  const p = $('#fLogin').password;
+  p.type = p.type === 'password' ? 'text' : 'password';
+};
+$('#logout').onclick = () => run(async () => { await call('apiLogout', token); leave(); });
+if (token) run(async () => enter(await call('apiMe', token)));
 </script>

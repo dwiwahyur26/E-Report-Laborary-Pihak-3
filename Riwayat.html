@@ -1,0 +1,152 @@
+<script>
+  const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+  const Riwayat = {
+    rows: [], filter: { tahun: '', bulan: '', cari: '', penguji: '' }, pageNo: 0, busy: false,
+
+    async open() {
+      $('#view').textContent = 'Memuat…';
+      const rows = await call('apiHistory', token);
+      if (page !== 'riwayat') return;
+      Object.assign(Riwayat, { rows, filter: { tahun: '', bulan: '', cari: '', penguji: '' }, pageNo: 0 });
+      Riwayat.draw();
+    },
+
+    select(key, label, options) {
+      return '<label>' + label + '<select data-f="' + key + '"><option value="">Semua</option>' +
+        options.map((o) => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('') + '</select></label>';
+    },
+
+    draw() {
+      const unik = (list) => [...new Set(list.filter(Boolean))].sort();
+      $('#view').innerHTML = hero('Riwayat Laporan', me.role === 'penguji' ? 'Laporan milik Anda' : 'Laporan seluruh Penguji') +
+        '<div class="card"><div class="fields">' +
+        Riwayat.select('tahun', 'Tahun', unik(Riwayat.rows.map((r) => r.tanggal.slice(0, 4))).map((y) => [y, y])) +
+        Riwayat.select('bulan', 'Bulan', BULAN.map((b, i) => [('0' + (i + 1)).slice(-2), b])) +
+        '<label>Nama contoh / kode<input type="search" data-f="cari"></label>' +
+        (me.role === 'penguji' ? '' : Riwayat.select('penguji', 'Penguji', unik(Riwayat.rows.map((r) => r.penguji)).map((n) => [n, n]))) +
+        '</div></div><div class="card" id="hTable"></div>';
+      Riwayat.table();
+    },
+
+    table() {
+      const f = Riwayat.filter;
+      const cari = f.cari.toLowerCase();
+      const found = Riwayat.rows.filter((r) => (!f.tahun || r.tanggal.slice(0, 4) === f.tahun) && (!f.bulan || r.tanggal.slice(5, 7) === f.bulan) &&
+        (!f.penguji || r.penguji === f.penguji) && (r.nama_contoh + ' ' + r.kode_sampel).toLowerCase().includes(cari));
+      const pages = Math.max(1, Math.ceil(found.length / 10));
+      Riwayat.pageNo = Math.min(Riwayat.pageNo, pages - 1);
+      const btn = (act, id, label, cls) => '<button class="' + (cls || 'ghost') + '" data-h2="' + act + '" data-id="' + esc(id) + '">' + label + '</button> ';
+      const penulis = me.role !== 'penyelia';
+      const rows = found.slice(Riwayat.pageNo * 10, Riwayat.pageNo * 10 + 10).map((r) => {
+        const st = STATUS_UI[r.status] || [r.status, 'gray'];
+        return '<tr><td>' + esc(r.kode_sampel) + '</td><td>' + esc(r.nama_contoh) + '</td><td>' + esc(r.tanggal) + '</td><td>' + esc(r.penguji) + '</td><td>' + esc(r.penyelia) +
+          '</td><td><span class="badge ' + st[1] + '">' + st[0] + '</span>' + (r.status === 'REVISI' && r.catatan ? '<br><small>' + esc(r.catatan) + '</small>' : '') + '</td><td style="white-space:nowrap">' +
+          btn('detail', r.report_id, 'Lihat') +
+          (r.bisaPeriksa ? btn('periksa', r.report_id, 'Periksa', 'primary') : '') +
+          (penulis && r.milikSaya && (r.status === 'REVISI' || r.status === 'DRAFT') ? btn('fix', r.report_id, r.status === 'REVISI' ? 'Perbaikan' : 'Lanjutkan', 'primary') : '') +
+          (r.status === 'SELESAI' ? btn('pdf', r.report_id, 'PDF', 'primary') : '') +
+          (r.status === 'SELESAI' && me.role === 'admin' ? btn('pdfulang', r.report_id, 'Buat Ulang PDF') : '') +
+          (penulis && r.milikSaya ? btn('clone', r.report_id, 'Clone') : '') + '</td></tr>';
+      }).join('');
+      $('#hTable').innerHTML = '<div class="scroll"><table><thead><tr><th>Kode Sampel</th><th>Nama Contoh</th><th>Tgl Mulai</th><th>Penguji</th><th>Penyelia</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="7">Tidak ada laporan.</td></tr>') + '</tbody></table></div><div class="row" style="margin-top:12px"><button class="ghost" data-h2="prev">‹</button><span>Halaman ' +
+        (Riwayat.pageNo + 1) + ' / ' + pages + ' · ' + found.length + ' laporan</span><button class="ghost" data-h2="next">›</button></div>';
+    },
+
+    // Tampilan baca saja
+    async detail(id) {
+      const [d, instruments] = await Promise.all([call('apiReportGet', token, id), call('apiMasterList', token, 'instrument')]);
+      if (page !== 'riwayat') return;
+      Verif.instruments = instruments;
+      Riwayat.current = d;
+      const item = (label, value) => value ? '<div class="vitem"><span><small>' + esc(label) + '</small><b>' + esc(value) + '</b></span></div>' : '';
+      const methods = d.metode.map((m, i) => {
+        const form = FORM[m.snapshot.jenis_analisa];
+        return '<div class="card"><h2>' + (i + 1) + '. ' + esc(m.snapshot.nama_metode) + ' (' + esc(m.snapshot.jenis_analisa) + ')</h2><div class="fields">' +
+          form.fields.concat([col('kesimpulan', 'Kesimpulan sampel')]).map((f) => item(f.label, Verif.text(f, m.data[f.key]))).join('') + '</div>' +
+          form.tables.map((t) => '<h3>' + t.label + '</h3><div class="scroll"><table><thead><tr>' + t.cols.map((c) => '<th>' + c.label + '</th>').join('') + '</tr></thead><tbody>' +
+            (m.data[t.key] || []).map((row) => '<tr>' + t.cols.map((c) => '<td>' + esc(row[c.key] || '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>').join('') +
+          '<div class="row" style="margin-top:12px">' + form.uploads.filter(([k]) => m.lampiran[k]).map(([k, label]) =>
+            '<button class="ghost" data-h2="image" data-id="' + i + '" data-key="' + k + '">' + label + '</button>').join('') + '</div></div>';
+      }).join('');
+      const h = d.header;
+      $('#view').innerHTML = hero('Laporan ' + h.kode_sampel, (STATUS_UI[h.status] || [h.status])[0]) +
+        '<div class="card"><button class="ghost" data-h2="back">‹ Kembali</button></div><div class="card"><h2>Data sampel</h2><div class="fields">' +
+        Object.keys(HEADER_LABEL).map((k) => item(HEADER_LABEL[k], h[k])).join('') + item('Catatan revisi', h.catatan_revisi) + '</div></div>' + methods;
+    },
+
+    async image(i, key) {
+      const src = await call('apiLampiran', token, Riwayat.current.header.report_id, Riwayat.current.metode[i].lampiran[key].id);
+      const d = document.createElement('dialog');
+      d.className = 'ask viewer';
+      d.innerHTML = '<img alt="Lampiran"><button type="button">Tutup</button>';
+      d.querySelector('img').src = src;
+      d.querySelector('button').onclick = () => d.remove();
+      d.oncancel = () => d.remove();
+      document.body.append(d);
+      d.showModal();
+    },
+
+    async pdf(id, ulang) {
+      toast('Menyiapkan PDF…', true);
+      const files = await call('apiPdf', token, id, ulang);
+      files.forEach((f) => {
+        const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        a.download = f.name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+      });
+      return files.length + ' file PDF diunduh.';
+    },
+
+    // Clone menyalin semua isian. Kode sampel, tanggal, kesimpulan, dan gambar harus diisi baru.
+    async clone(id) {
+      const old = await call('apiReportGet', token, id);
+      await go('lembar');
+      Report.bakuList = await call('apiMasterList', token, 'baku');
+      let hilang = 0;
+      const metode = old.metode.map((o) => {
+        if (!Report.methods.some((m) => m.metode_id === o.metode_id)) { hilang++; return null; }
+        const m = Report.fromMaster(o.metode_id);
+        Object.assign(m.data, JSON.parse(JSON.stringify(o.data)), { kesimpulan: '' });
+        return m;
+      }).filter(Boolean);
+      const h = old.header;
+      Report.state = { header: { nama_contoh: h.nama_contoh, no_bets: h.no_bets, penyelia_nip: h.penyelia_nip }, metode };
+      Report.draw();
+      return (hilang ? hilang + ' metode sudah dihapus, tidak disalin. ' : '') + 'Data disalin. Periksa hasil uji, sesuaikan dengan sampel baru.';
+    },
+
+    async act(b) {
+      const act = b.dataset.h2;
+      const id = b.dataset.id;
+      if (act === 'detail') return Riwayat.detail(id);
+      if (act === 'back') return Riwayat.draw();
+      if (act === 'image') return Riwayat.image(Number(id), b.dataset.key);
+      if (act === 'clone') return Riwayat.clone(id);
+      if (act === 'pdf' || act === 'pdfulang') return Riwayat.pdf(id, act === 'pdfulang');
+      if (act === 'fix') { await go('lembar'); return Report.edit(id); }
+      if (act === 'periksa') { await go('verifikasi'); return Verif.load(id); }
+      Riwayat.pageNo = Math.max(0, Riwayat.pageNo + (act === 'next' ? 1 : -1));
+      Riwayat.table();
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-h2]');
+    if (!b || Riwayat.busy) return;
+    Riwayat.busy = true;
+    run(async () => Riwayat.act(b)).finally(() => (Riwayat.busy = false));
+  });
+
+  document.addEventListener('input', (e) => {
+    if (!e.target.dataset.f) return;
+    Riwayat.filter[e.target.dataset.f] = e.target.value;
+    Riwayat.pageNo = 0;
+    Riwayat.table();
+  });
+</script>

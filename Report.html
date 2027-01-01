@@ -8,8 +8,8 @@
     'HPLC': {
       fields: [col('zat_diuji', 'Zat yang diuji'), col('instrument_id', 'Alat', 'instrument'), col('kondisi', 'Kondisi analisis', ['Sesuai prosedur', 'Adjustment']),
         col('penyesuaian', 'Catatan penyesuaian'), col('suhu', 'Suhu (°C / Kamar)'), col('laju_alir', 'Laju alir (mL/menit)'), col('lambda', 'λ uji (nm)'),
-        col('similarity', 'Similarity sampel vs baku'), col('hasil_pengamatan', 'Identifikasi / hasil pengamatan', 'area')],
-      tables: [{ key: 'puncak', label: 'Data pengujian', addable: true, cols: [col('nama', 'Nama Zat', ['Baku Pembanding', 'Sampel', 'Spike']), col('bobot', 'Bobot (baku: mg, uji: g)'),
+        col('similarity', 'Similarity sampel vs baku'), col('hasil_uji', 'Hasil identifikasi', HASIL), col('hasil_pengamatan', 'Identifikasi / hasil pengamatan', 'area')],
+      tables: [{ key: 'puncak', label: 'Data pengujian', cols: [col('nama', 'Nama Zat', ['Baku Pembanding', 'Sampel', 'Spike']), col('wadah_zat', 'Wadah + Zat'), col('wadah_sisa', 'Wadah + Sisa'), col('bobot', 'Bobot bersih (baku: mg, uji: g)'),
         col('faktor', 'Faktor Pengenceran'), col('volume', 'Vol. Suntik (µL)'), col('rt', 'RT'), col('respon', 'Respon Puncak'), col('lambda', 'λ (nm)')] }],
       uploads: [['baku', 'Kromatogram Baku (UKS)'], ['sampel', 'Kromatogram Sampel'], ['similarity', 'Similarity (UV Library)'], ['spike', 'Kromatogram Spike']]
     },
@@ -21,7 +21,7 @@
     'KLT': {
       fields: [col('zat_diuji', 'Zat yang diuji'), col('penyesuaian', 'Kondisi adjustment (kosongkan bila sesuai prosedur)'),
         col('hasil_pengamatan', 'Hasil pengamatan', 'area'), col('hasil_uji', 'Hasil uji', 'area')],
-      tables: [{ key: 'rf', label: 'Data KLT', addable: true, cols: [col('nama', 'Nama Zat'), col('bobot', 'Bobot'), col('pengenceran', 'Pengenceran'), col('volume', 'Vol. Totol (µL)'),
+      tables: [{ key: 'rf', label: 'Data KLT', cols: [col('nama', 'Nama Zat'), col('wadah_zat', 'Wadah + Zat'), col('wadah_sisa', 'Wadah + Sisa'), col('bobot', 'Bobot bersih'), col('pengenceran', 'Pengenceran'), col('volume', 'Vol. Totol (µL)'),
         col('rf1', 'Rf FG 1'), col('rf2', 'Rf FG 2'), col('rf3', 'Rf FG 3')] }],
       uploads: [['klt', 'Foto kromatogram KLT']]
     }
@@ -34,14 +34,14 @@
     if (s.jenis_analisa === 'HPLC') {
       Object.assign(d, { kondisi: 'Sesuai prosedur', suhu: p.suhu || '', laju_alir: p.laju_alir || '', lambda: p.lambda || '' });
       const row = (nama, bobot) => ({ nama, bobot: bobot || '', faktor: nama === 'Baku Pembanding' ? '' : p.faktor_pengenceran || '', volume: p.volume_suntik || '' });
-      d.puncak = [row('Baku Pembanding', b.bobot_otomatis), row('Sampel'), row('Spike')];
+      d.puncak = [Object.assign(row('Baku Pembanding', b.bobot_otomatis), { wadah_zat: b.wadah_zat || '', wadah_sisa: b.wadah_sisa || '' }), row('Sampel'), row('Spike')];
     }
     if (s.jenis_analisa === 'Reaksi Warna') {
       const row = (nama, pos) => ({ nama, pereaksi: p.pereaksi || '', pengamatan: (pos ? p.kontrol_positif : p.kontrol_negatif) || '', hasil: '' });
       d.reaksi = [row('Baku Pembanding', true), row('Zat Uji', true), row('Kontrol Negatif', false), row('Spiked Sample', true)];
     }
     if (s.jenis_analisa === 'KLT') {
-      d.rf = [{ nama: 'Baku Pembanding', bobot: b.bobot_otomatis || '', volume: p.volume_totol || '', pengenceran: p.pengenceran || '' }]
+      d.rf = [{ nama: 'Baku Pembanding', wadah_zat: b.wadah_zat || '', wadah_sisa: b.wadah_sisa || '', bobot: b.bobot_otomatis || '', volume: p.volume_totol || '', pengenceran: p.pengenceran || '' }]
         .concat(['Sampel 1', 'Sampel 2', 'Spiked Sample'].map((nama) => ({ nama, volume: p.volume_totol || '', pengenceran: p.pengenceran || '' })));
     }
     return d;
@@ -166,19 +166,31 @@
 
     async save(send) {
       Report.collect();
-      const res = await call('apiReportSave', token, Report.state, send);
-      if (send) await Report.open();
-      else await Report.edit(res.report_id);
-      return res.message;
+      // Server butuh beberapa detik: tampilkan tanda proses dan kunci layar
+      const tombol = [...$('#view').querySelectorAll('button')];
+      const utama = $('#view').querySelector('[data-r="' + (send ? 'send' : 'draft') + '"]');
+      const label = utama.textContent;
+      tombol.forEach((t) => (t.disabled = true));
+      utama.textContent = send ? 'Mengirim…' : 'Menyimpan…';
+      toast(utama.textContent + ' tunggu, jangan klik lagi.', true);
+      try {
+        const res = await call('apiReportSave', token, Report.state, send);
+        if (send) { await Report.open(); refreshBell(); }
+        else await Report.edit(res.report_id);
+        return res.message;
+      } finally {
+        tombol.forEach((t) => (t.disabled = false));
+        utama.textContent = label;
+      }
     },
 
-    act(b) {
+    async act(b) {
       const act = b.dataset.r;
       if (act === 'new') return Report.edit('');
       if (act === 'edit') return Report.edit(b.dataset.id);
-      if (act === 'back') return confirm('Perubahan yang belum disimpan akan hilang. Kembali?') ? Report.open() : null;
+      if (act === 'back') return (await ask('Kembali ke daftar?', 'Perubahan yang belum disimpan akan hilang.', 'Kembali', { danger: true })) ? Report.open() : null;
       if (act === 'draft') return Report.save(false);
-      if (act === 'send') return confirm('Kirim ke Penyelia? Laporan tidak bisa diubah lagi.') ? Report.save(true) : null;
+      if (act === 'send') return (await ask('Kirim ke Penyelia?', 'Setelah dikirim, laporan tidak bisa diubah.', 'Kirim')) ? Report.save(true) : null;
       const box = b.closest('.metode');
       const i = box ? Number(box.dataset.i) : -1;
       const list = Report.state.metode;
@@ -193,7 +205,7 @@
       const chosen = act === 'add' ? $('#addMethod').value : '';
       Report.collect();
       if (act === 'add') { if (!chosen) return 'Pilih metode dulu.'; list.push(Report.fromMaster(chosen)); }
-      if (act === 'remove') { if (!confirm('Hapus metode ini dari laporan?')) return null; list.splice(i, 1); }
+      if (act === 'remove') { if (!(await ask('Hapus metode?', 'Isian dan lampiran metode ini dilepas dari laporan.', 'Hapus', { danger: true }))) return null; list.splice(i, 1); }
       if (act === 'up' && i > 0) list.splice(i - 1, 0, list.splice(i, 1)[0]);
       if (act === 'down' && i < list.length - 1) list.splice(i + 1, 0, list.splice(i, 1)[0]);
       Report.draw();
@@ -205,6 +217,15 @@
     if (!b || Report.busy) return;
     Report.busy = true;
     run(async () => Report.act(b)).finally(() => (Report.busy = false));
+  });
+
+  // Bobot bersih = (wadah + zat) - (wadah + sisa)
+  document.addEventListener('input', (e) => {
+    if (!/^wadah_(zat|sisa)$/.test(e.target.dataset.k || '')) return;
+    const tr = e.target.closest('tr');
+    const angka = (k) => parseFloat(tr.querySelector('[data-k="' + k + '"]').value.replace(',', '.'));
+    const bersih = angka('wadah_zat') - angka('wadah_sisa');
+    if (bersih > 0) tr.querySelector('[data-k="bobot"]').value = String(Number(bersih.toFixed(6))).replace('.', ',');
   });
 
   document.addEventListener('change', (e) => {

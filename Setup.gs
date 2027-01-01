@@ -76,3 +76,69 @@ function isiDataAdmin() {
     ADMIN_PASSWORD: '87654321'
   });
 }
+
+function cekFolderLampiran() {
+  const id = PropertiesService.getScriptProperties().getProperty('FOLDER_LAMPIRAN');
+  const folder = DriveApp.getFolderById(id);
+  Logger.log('Folder: ' + folder.getUrl());
+  const files = folder.getFiles();
+  let jumlah = 0;
+  while (files.hasNext()) {
+    const f = files.next();
+    Logger.log(f.getName() + ' | ' + f.getUrl());
+    jumlah++;
+  }
+  Logger.log('Jumlah file: ' + jumlah);
+}
+
+function pakaiFolderSheet() {
+  const ssId = getProp_('DB_ID');
+  const induk = DriveApp.getFileById(ssId).getParents();
+  if (!induk.hasNext()) throw new Error('Folder spreadsheet tidak ditemukan.');
+  const root = induk.next();
+  setProp_('ROOT_FOLDER_ID', root.getId());
+
+  APP.SUBFOLDERS.forEach(function (nama) {
+    let folder = null;
+    const ada = root.getFoldersByName(nama);
+    while (ada.hasNext() && !folder) {
+      const f = ada.next();
+      if (!f.isTrashed()) folder = f;
+    }
+    folder = folder || root.createFolder(nama);
+    setProp_('FOLDER_' + nama.toUpperCase(), folder.getId());
+    Logger.log(nama + ': ' + folder.getUrl());
+  });
+}
+
+function cekLaporan() {
+  const kode = '26.089.11.16.06.0459rev';
+  const rows = SheetRepo.findAll('Laporan_Header')
+    .filter(function (r) { return r.kode_sampel.trim() === kode; });
+  Logger.log('Jumlah baris: ' + rows.length);
+  rows.forEach(function (r) {
+    Logger.log('Baris ' + r._row + ' | ' + r.status + ' | tgl_verif: ' + r.tgl_verif);
+    SheetRepo.findAll('Audit_Log')
+      .filter(function (a) { return a.detail === r.report_id; })
+      .forEach(function (a) { Logger.log(a.timestamp + ' ' + a.action); });
+  });
+}
+
+function cekBaris() {
+  const sheet = SheetRepo.sheet_('Laporan_Header');
+  Logger.log('Kolom: ' + sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].join(', '));
+  SheetRepo.findAll('Laporan_Header').forEach(function (r) {
+    Logger.log('Baris ' + r._row + ' | id ' + r.report_id.slice(0, 8) + ' | ' + r.kode_sampel +
+      ' | ' + r.status + ' | verif ' + r.tgl_verif);
+  });
+}
+
+function cekWeb() {
+  Logger.log('Database: ' + SpreadsheetApp.openById(getProp_('DB_ID')).getUrl());
+  SheetRepo.findAll('Laporan_Header').forEach(function (r) {
+    Logger.log('Baris ' + r._row + ' | ' + r.kode_sampel + ' | status=' + r.status + ' | verif=' + r.tgl_verif);
+  });
+  SheetRepo.findAll('Audit_Log').slice(-10).forEach(function (a) {
+    Logger.log(a.timestamp + ' | ' + a.action + ' | ' + String(a.detail).slice(0, 8));
+  });
+}

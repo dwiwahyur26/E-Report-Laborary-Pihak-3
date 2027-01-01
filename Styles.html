@@ -2,6 +2,30 @@
   :root{--navy:#0B1F4D;--navy2:#173B7A;--blue:#2563EB;--bg:#F4F6FA;--card:#fff;--line:#E5E7EB;--text:#111827;--muted:#6B7280;--head:#0B1F4D}
   [data-theme=dark]{--bg:#0B1120;--card:#141C2F;--line:#26314A;--text:#E5E7EB;--muted:#94A3B8;--head:#BFD4FF}
   *{box-sizing:border-box}
+
+  /* Mencegah teks UI diblok/diseleksi dan mengubah kursor default */
+body {
+  -webkit-user-select: none; /* Safari */
+  -moz-user-select: none;    /* Firefox */
+  -ms-user-select: none;     /* IE10+/Edge */
+  user-select: none;         /* Standard */
+  cursor: default;           /* Kursor panah normal, bukan kursor ketik */
+}
+
+/* PENTING: Izinkan kembali seleksi teks dan kursor ketik HANYA di area input form */
+input, textarea, select, [contenteditable="true"] {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+/* Ubah kursor menjadi tangan (pointer) saat hover di elemen yang bisa diklik */
+button, .nav, [data-go], [data-m], [data-r], [data-act], [data-decide], [data-auth], [data-eye] {
+  cursor: pointer;
+}
+
   body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
   [hidden]{display:none!important}
   svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -74,4 +98,38 @@
     main,header{padding:12px}
     .who .txt{display:none}
   }
+
+  /* Verifikasi penyelia */
+  main.wide{max-width:none}
+  .vitem{display:flex;gap:8px;align-items:flex-start;margin:0 0 8px;color:var(--text)}
+  .vitem input,td .vcell input{width:16px;height:16px;flex:none;accent-color:#16A34A;cursor:pointer}
+  .vitem b{display:block;font-weight:600;white-space:pre-wrap}
+  .vitem small{display:block;color:var(--muted)}
+  .vcell{display:flex;gap:6px;align-items:center;margin:0;color:var(--text);font-size:14px}
+  .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+  .pane{position:sticky;top:8px}
+  .stage{height:75vh;overflow:hidden;background:#111;border-radius:12px;position:relative;touch-action:none;cursor:grab}
+  .stage img{position:absolute;top:0;left:0;transform-origin:0 0;max-width:none}
+  @media(max-width:900px){
+    .split{grid-template-columns:1fr}
+    .pane{order:-1;z-index:10}
+    .stage{height:45vh}
+  }
+
+  dialog.ask{border:1px solid var(--line);border-radius:18px;padding:24px;width:min(420px,92vw);background:var(--card);color:var(--text);text-align:center;box-shadow:0 24px 60px rgba(11,31,77,.3)}
+  dialog.ask::backdrop{background:rgba(11,31,77,.55);backdrop-filter:blur(3px)}
+  dialog.ask h2{margin:12px 0 6px;font-size:18px;color:var(--head)}
+  dialog.ask p{margin:0 0 16px;color:var(--muted)}
+  dialog.ask label{text-align:left}
+  .ask-icon{width:52px;height:52px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:#DBEAFE;color:#1D4ED8}
+  .ask-icon.danger{background:#FEF3C7;color:#B45309}
+  .ask-icon svg.i{width:26px;height:26px}
+  .ask-error{display:block;color:#DC2626;text-align:left;margin-bottom:10px}
+  .ask-actions{display:flex;gap:10px}
+  .ask-actions button{flex:1}
+  button.danger{background:#B45309}
+  dialog.viewer{width:min(960px,96vw)}
+  dialog.viewer img{max-width:100%;max-height:75vh;display:block;margin:0 auto 12px}
+  .tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}
+  .tabs button{white-space:nowrap;padding:6px 10px;font-size:12px}
 </style>
